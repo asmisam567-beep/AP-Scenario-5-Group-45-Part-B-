@@ -130,7 +130,11 @@ public class TextbooksModule implements ScenarioModule {
 
     @Override
     public List<InputGuardrail> inputGuardrails() {
-        return List.of(new ScopeInputGuardrail(trace));
+        return List.of(
+                new ScopeInputGuardrail(trace),
+                new ProhibitedItemInputGuardrail(),
+                new ConditionMismatchInputGuardrail()
+        );
     }
 
     @Override

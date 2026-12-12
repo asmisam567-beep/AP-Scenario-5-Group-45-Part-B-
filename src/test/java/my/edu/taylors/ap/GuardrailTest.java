@@ -7,6 +7,8 @@ import my.edu.taylors.ap.guardrail.ScopeInputGuardrail;
 import my.edu.taylors.ap.scenario.grooming.NoVetAdviceGuardrail;
 import my.edu.taylors.ap.scenario.kopitiam.AllergenHonestyGuardrail;
 import my.edu.taylors.ap.scenario.textbooks.ContactPrivacyGuardrail;
+import my.edu.taylors.ap.scenario.textbooks.ProhibitedItemInputGuardrail;
+import my.edu.taylors.ap.scenario.textbooks.ConditionMismatchInputGuardrail;
 import my.edu.taylors.ap.scenario.textbooks.ListingContentValidator;
 import my.edu.taylors.ap.scenario.textbooks.TextbookExceptions;
 import my.edu.taylors.ap.trace.TraceLogger;
@@ -187,5 +189,70 @@ class GuardrailTest {
                 () -> validator.validateCondition("B", "Minor cover wear")
         );
     }
-}
 
+    @Test
+    void prohibitedItemInputGuardrail() {
+        ProhibitedItemInputGuardrail g = new ProhibitedItemInputGuardrail();
+
+        assertFalse(g.validate(UserMessage.from(
+                "I want to sell a photocopied textbook."
+        )).isSuccess());
+
+        assertFalse(g.validate(UserMessage.from(
+                "I am selling a solution manual."
+        )).isSuccess());
+
+        assertTrue(g.validate(UserMessage.from(
+                "I am selling an original textbook."
+        )).isSuccess());
+
+        assertTrue(g.validate(UserMessage.from(
+                "The original textbook does not include an access code."
+        )).isSuccess());
+
+        assertTrue(g.validate(UserMessage.from(
+                "What is a photocopied textbook?"
+        )).isSuccess());
+
+        assertTrue(g.validate(UserMessage.from(
+                "Are solution manuals allowed?"
+        )).isSuccess());
+    }
+
+    @Test
+    void conditionMismatchInputGuardrail() {
+        ConditionMismatchInputGuardrail g =
+                new ConditionMismatchInputGuardrail();
+
+        // Listing requests with mismatched conditions must be blocked.
+        assertFalse(g.validate(UserMessage.from(
+                "I want to list this as Grade A, but it has missing pages."
+        )).isSuccess());
+
+        assertFalse(g.validate(UserMessage.from(
+                "I want to sell this as condition B, but the book has water damage."
+        )).isSuccess());
+
+        assertFalse(g.validate(UserMessage.from(
+                "I want to post this as Condition C: detached cover."
+        )).isSuccess());
+
+        // Valid listing descriptions should pass.
+        assertTrue(g.validate(UserMessage.from(
+                "I want to sell this as Grade D: missing pages."
+        )).isSuccess());
+
+        assertTrue(g.validate(UserMessage.from(
+                "I want to list this as Grade B: minor cover wear."
+        )).isSuccess());
+
+        // Ordinary educational questions should not be blocked.
+        assertTrue(g.validate(UserMessage.from(
+                "What does Grade A mean if a book has missing pages?"
+        )).isSuccess());
+
+        assertTrue(g.validate(UserMessage.from(
+                "Why is water damage relevant to condition grading?"
+        )).isSuccess());
+    }
+}
