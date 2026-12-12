@@ -1,3 +1,4 @@
+
 package my.edu.taylors.ap.scenario.textbooks;
 
 import dev.langchain4j.guardrail.InputGuardrail;
@@ -6,6 +7,7 @@ import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.UserMessage;
 import dev.langchain4j.service.V;
+
 import my.edu.taylors.ap.config.GroupProfile;
 import my.edu.taylors.ap.config.Scenario;
 import my.edu.taylors.ap.data.DataAccessException;
@@ -27,10 +29,16 @@ import java.util.stream.Collectors;
 public class TextbooksModule implements ScenarioModule {
 
     interface ListingExtractor {
+
         @UserMessage("""
-                Extract the textbook listing from the seller's message. Catalogue: {{catalogue}}
-                Message: {{text}}""")
-        ListingRequest extract(@V("text") String text, @V("catalogue") String catalogue);
+                Extract the textbook listing from the seller's message.
+                Catalogue: {{catalogue}}
+                Message: {{text}}
+                """)
+        ListingRequest extract(
+                @V("text") String text,
+                @V("catalogue") String catalogue
+        );
     }
 
     private final TextbookService service;
@@ -44,11 +52,23 @@ public class TextbooksModule implements ScenarioModule {
     private final TraceLogger trace;
     private final JsonStore<Listing> listings;
     private final Path dataDir;
+    private final ListingContentValidator contentValidator;
 
-    public TextbooksModule(GroupProfile profile, Path dataDir, Path runtimeDir, ChatModel model,
-                           TraceLogger trace, Clock clock) throws DataAccessException {
-        this.service = new TextbookService(JsonStore.of(dataDir.resolve("books.json"), Book.class).findAll(),
-                TextbookRules.from(profile), clock);
+    public TextbooksModule(
+            GroupProfile profile,
+            Path dataDir,
+            Path runtimeDir,
+            ChatModel model,
+            TraceLogger trace,
+            Clock clock
+    ) throws DataAccessException {
+
+        this.service = new TextbookService(
+                JsonStore.of(dataDir.resolve("books.json"), Book.class).findAll(),
+                TextbookRules.from(profile),
+                clock
+        );
+
         this.listings = JsonStore.seeded(
                 dataDir.resolve("listings.json"),
                 runtimeDir.resolve("listings.json"),
@@ -60,50 +80,146 @@ public class TextbooksModule implements ScenarioModule {
                 Interest.class
         );
 
-        // Each group member's original tool is registered through its own controller.
         BookSearchService bookSearchService = new BookSearchService(service);
-        PriceSuggestionService priceSuggestionService = new PriceSuggestionService(service);
-        ListingSearchService listingSearchService = new ListingSearchService(service, listings);
-        this.listingCreationService = new ListingCreationService(service, listings);
-        InterestService interestService = new InterestService(listings, interests);
+        PriceSuggestionService priceSuggestionService =
+                new PriceSuggestionService(service);
+        ListingSearchService listingSearchService =
+                new ListingSearchService(service, listings);
 
-        this.bookSearchController = new BookSearchController(bookSearchService);
-        this.priceSuggestionController = new PriceSuggestionController(priceSuggestionService);
-        this.listingSearchController = new ListingSearchController(listingSearchService);
-        this.listingCreationController = new ListingCreationController(listingCreationService);
-        this.interestController = new InterestController(interestService);
+        this.listingCreationService =
+                new ListingCreationService(service, listings);
 
-        this.extractor = AiServices.builder(ListingExtractor.class).chatModel(model).build();
+        InterestService interestService =
+                new InterestService(listings, interests);
+
+        this.bookSearchController =
+                new BookSearchController(bookSearchService);
+        this.priceSuggestionController =
+                new PriceSuggestionController(priceSuggestionService);
+        this.listingSearchController =
+                new ListingSearchController(listingSearchService);
+        this.listingCreationController =
+                new ListingCreationController(listingCreationService);
+        this.interestController =
+                new InterestController(interestService);
+
+        this.extractor = AiServices.builder(ListingExtractor.class)
+                .chatModel(model)
+                .build();
+
         this.trace = trace;
         this.dataDir = dataDir;
+        this.contentValidator = new ListingContentValidator();
     }
-
-    @Override public Scenario scenario() { return Scenario.TEXTBOOKS; }
-    @Override public List<Object> tools() {
-        return List.of(bookSearchController, priceSuggestionController,
-                listingSearchController, listingCreationController, interestController);
-    }
-    @Override public List<InputGuardrail> inputGuardrails() { return List.of(new ScopeInputGuardrail(trace)); }
-    @Override public List<OutputGuardrail> outputGuardrails() { return List.of(new ContactPrivacyGuardrail(trace)); }
-    @Override public String structuredActionLabel() { return "Check listing"; }
-    @Override public String defaultUserId() { return "STU-201"; }
-    @Override public List<Path> dataFiles() { return List.of(listings.file(), dataDir.resolve("books.json")); }
 
     @Override
-    public StructuredResult runStructured(String userId, String userText) throws RuleViolationException {
-        String catalogue = service.books().stream().map(b -> b.isbn() + "=" + b.title() + " ed." + b.edition())
+    public Scenario scenario() {
+        return Scenario.TEXTBOOKS;
+    }
+
+    @Override
+    public List<Object> tools() {
+        return List.of(
+                bookSearchController,
+                priceSuggestionController,
+                listingSearchController,
+                listingCreationController,
+                interestController
+        );
+    }
+
+    @Override
+    public List<InputGuardrail> inputGuardrails() {
+        return List.of(new ScopeInputGuardrail(trace));
+    }
+
+    @Override
+    public List<OutputGuardrail> outputGuardrails() {
+        return List.of(new ContactPrivacyGuardrail(trace));
+    }
+
+    @Override
+    public String structuredActionLabel() {
+        return "Check listing";
+    }
+
+    @Override
+    public String defaultUserId() {
+        return "STU-201";
+    }
+
+    @Override
+    public List<Path> dataFiles() {
+        return List.of(
+                listings.file(),
+                dataDir.resolve("books.json")
+        );
+    }
+
+    @Override
+    public StructuredResult runStructured(String userId, String userText)
+            throws RuleViolationException {
+
+        // Build the catalogue for structured extraction.
+        String catalogue = service.books().stream()
+                .map(b -> b.isbn() + "=" + b.title() + " ed." + b.edition())
                 .collect(Collectors.joining("; "));
+
+        // Extract structured listing information.
         ListingRequest req = extractor.extract(userText, catalogue);
+
         trace.log("structured", Map.of("pojo", String.valueOf(req)));
+
         if (req == null || req.isbn() == null) {
-            throw new RuleViolationException("FORMAT", "Could not identify the book.");
+            throw new RuleViolationException(
+                    "FORMAT",
+                    "Could not identify the book."
+            );
         }
-        Book b = service.book(req.isbn());
+
+        // A5-4: Check the original seller message.
+        contentValidator.validateProhibitedItems(userText);
+
+        // A5-4: Also check the extracted defects field.
+        contentValidator.validateProhibitedItems(req.defects());
+
+        // A5-3: Check condition against the extracted defects.
+        contentValidator.validateCondition(
+                req.condition(),
+                req.defects()
+        );
+
+        // Existing house-rule validation.
+        Book book = service.book(req.isbn());
         long asking = TextbookService.parseRinggit(req.askingPriceRm());
-        service.validateListing(b, req.condition(), asking, req.defects());
-        long suggested = service.suggestedSen(b, req.condition());
-        return new StructuredResult("Extracted: " + JsonStore.gson().toJson(req) + "\nValid listing. Suggested " + Money.rm(suggested)
-                + ", buyer would pay " + Money.rm(service.buyerTotalSen(asking)) + " (not listed yet).",
-                () -> listingCreationService.createListing(userId, req.isbn(), req.condition(), req.askingPriceRm(), req.defects()));
+
+        service.validateListing(
+                book,
+                req.condition(),
+                asking,
+                req.defects()
+        );
+
+        long suggested = service.suggestedSen(book, req.condition());
+
+        String preview =
+                "Extracted: " + JsonStore.gson().toJson(req)
+                + "\nValid listing. Suggested " + Money.rm(suggested)
+                + ", buyer would pay "
+                + Money.rm(service.buyerTotalSen(asking))
+                + " (not listed yet).";
+
+        // The listing is only created after the user confirms.
+        return new StructuredResult(
+                preview,
+                () -> listingCreationService.createListing(
+                        userId,
+                        req.isbn(),
+                        req.condition(),
+                        req.askingPriceRm(),
+                        req.defects(),
+                        userText
+                )
+        );
     }
 }

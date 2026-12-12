@@ -42,4 +42,19 @@ public final class TextbookExceptions {
             super("PRICE", "Invalid asking price '" + raw + "'. Enter a valid amount greater than RM0.00, for example 45.00.");
         }
     }
+        public static class ProhibitedItemException extends RuleViolationException {
+
+        public ProhibitedItemException(String item) {
+            super("A5-4", "This item cannot be listed: " + item
+                    + ". Photocopied textbooks, solution manuals and access codes are prohibited.");
+        }
+    }
+
+    public static class ConditionMismatchException extends RuleViolationException {
+
+        public ConditionMismatchException(String reason) {
+            super("A5-3", "The declared condition may not match the description: " + reason
+                    + ". Please review the grading guide and select the correct condition.");
+        }
+    }
 }
