@@ -51,6 +51,7 @@ public final class AgentRuntime implements AutoCloseable {
     public static AgentRuntime start(AppConfig config, Clock clock) throws Exception {
         GroupProfile profile = GroupSeeder.profileFor(config.groupNumber());
         Path runtime = config.runtimeDir();
+
         // The trace ALWAYS uses the real clock (it is evidence), even when rules use a fixed test clock.
         TraceLogger trace = new TraceLogger(runtime.resolve("traces"), profile.watermarkId());
 
@@ -66,40 +67,77 @@ public final class AgentRuntime implements AutoCloseable {
         trace.log("session", session);
 
         ChatModel model = ModelFactory.create(config, List.of(new TraceChatModelListener(trace)));
+
         Path scenarioDir = config.scenariosDir().resolve(profile.scenario().folder());
-        ScenarioModule module = ScenarioModules.create(profile, scenarioDir, runtime, model, trace, clock);
 
-        // TODO [B2] enable RAG once KnowledgeBase is implemented:
-        KnowledgeBase kb = KnowledgeBase.openOrBuild(scenarioDir.resolve("docs"), runtime.resolve("embeddings.json"));
-        ContentRetriever retriever = kb.retriever();
-        trace.log("rag", Map.of("rebuilt", kb.wasRebuilt()));
+        ScenarioModule module = ScenarioModules.create(
+                profile, scenarioDir, runtime, model, trace, clock
+        );
 
-        // ContentRetriever retriever = null;
-        // trace.log("rag", Map.of("enabled", retriever != null));
+        // Build or reload the persisted RAG knowledge base.
+        KnowledgeBase knowledgeBase = KnowledgeBase.openOrBuild(
+                scenarioDir.resolve("docs"),
+                runtime.resolve("embeddings.json")
+        );
 
-        FileChatMemoryStore memory = new FileChatMemoryStore(runtime.resolve("memory"));
+        ContentRetriever retriever = knowledgeBase.retriever();
+
+        trace.log("rag", Map.of("rebuilt", knowledgeBase.wasRebuilt()));
+
+        FileChatMemoryStore memory = new FileChatMemoryStore(
+                runtime.resolve("memory")
+        );
 
         McpSupport mcp = null;
         ToolProvider extra = null;
+
         if (config.mcpEnabled()) {
             mcp = McpSupport.filesystem(runtime.resolve("exports"));
             extra = mcp.toolProvider();
-            trace.log("mcp", Map.of("enabled", true, "tools", McpSupport.ALLOWED_TOOLS));
+
+            trace.log("mcp", Map.of(
+                    "enabled", true,
+                    "tools", McpSupport.ALLOWED_TOOLS
+            ));
         }
-        ScenarioAssistant assistant = AssistantFactory.build(model, module, retriever, memory, extra, trace, profile, clock);
-        return new AgentRuntime(config, profile, trace, module, assistant, memory, mcp);
+
+        ScenarioAssistant assistant = AssistantFactory.build(
+                model, module, retriever, memory, extra, trace, profile, clock
+        );
+
+        return new AgentRuntime(
+                config, profile, trace, module, assistant, memory, mcp
+        );
     }
 
-    public AppConfig config() { return config; }
-    public GroupProfile profile() { return profile; }
-    public TraceLogger trace() { return trace; }
-    public ScenarioModule module() { return module; }
-    public ScenarioAssistant assistant() { return assistant; }
-    public FileChatMemoryStore memoryStore() { return memoryStore; }
+    public AppConfig config() {
+        return config;
+    }
+
+    public GroupProfile profile() {
+        return profile;
+    }
+
+    public TraceLogger trace() {
+        return trace;
+    }
+
+    public ScenarioModule module() {
+        return module;
+    }
+
+    public ScenarioAssistant assistant() {
+        return assistant;
+    }
+
+    public FileChatMemoryStore memoryStore() {
+        return memoryStore;
+    }
 
     @Override
     public void close() throws Exception {
         trace.log("session", Map.of("event", "stop"));
+
         if (mcp != null) {
             mcp.close();
         }
