@@ -12,6 +12,7 @@ import my.edu.taylors.ap.llm.ScenarioAssistant;
 import my.edu.taylors.ap.mcp.McpSupport;
 import my.edu.taylors.ap.memory.FileChatMemoryStore;
 import my.edu.taylors.ap.rag.KnowledgeBase;
+import my.edu.taylors.ap.rag.TracingContentRetriever;
 import my.edu.taylors.ap.scenario.ScenarioModules;
 import my.edu.taylors.ap.scenario.common.ScenarioModule;
 import my.edu.taylors.ap.trace.TraceChatModelListener;
@@ -23,10 +24,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Composition root: builds every object once, in the right order, and hands the finished
- * assistant to the UI. This is "dependency injection by hand" - what Spring would do for you.
- */
 public final class AgentRuntime implements AutoCloseable {
 
     private final AppConfig config;
@@ -37,8 +34,15 @@ public final class AgentRuntime implements AutoCloseable {
     private final FileChatMemoryStore memoryStore;
     private final McpSupport mcp;
 
-    private AgentRuntime(AppConfig config, GroupProfile profile, TraceLogger trace, ScenarioModule module,
-                         ScenarioAssistant assistant, FileChatMemoryStore memoryStore, McpSupport mcp) {
+    private AgentRuntime(
+            AppConfig config,
+            GroupProfile profile,
+            TraceLogger trace,
+            ScenarioModule module,
+            ScenarioAssistant assistant,
+            FileChatMemoryStore memoryStore,
+            McpSupport mcp
+    ) {
         this.config = config;
         this.profile = profile;
         this.trace = trace;
@@ -48,12 +52,18 @@ public final class AgentRuntime implements AutoCloseable {
         this.mcp = mcp;
     }
 
-    public static AgentRuntime start(AppConfig config, Clock clock) throws Exception {
+    public static AgentRuntime start(
+            AppConfig config,
+            Clock clock
+    ) throws Exception {
+
         GroupProfile profile = GroupSeeder.profileFor(config.groupNumber());
         Path runtime = config.runtimeDir();
 
-        // The trace ALWAYS uses the real clock (it is evidence), even when rules use a fixed test clock.
-        TraceLogger trace = new TraceLogger(runtime.resolve("traces"), profile.watermarkId());
+        TraceLogger trace = new TraceLogger(
+                runtime.resolve("traces"),
+                profile.watermarkId()
+        );
 
         Map<String, Object> session = new LinkedHashMap<>();
         session.put("event", "start");
@@ -63,26 +73,58 @@ public final class AgentRuntime implements AutoCloseable {
         session.put("java", System.getProperty("java.version"));
         session.put("os", System.getProperty("os.name"));
         session.put("user", System.getProperty("user.name"));
-        session.put("ruleClock", config.fixedClock().isBlank() ? "system" : "fixed " + config.fixedClock());
+        session.put(
+                "ruleClock",
+                config.fixedClock().isBlank()
+                        ? "system"
+                        : "fixed " + config.fixedClock()
+        );
+
         trace.log("session", session);
 
-        ChatModel model = ModelFactory.create(config, List.of(new TraceChatModelListener(trace)));
+        ChatModel model = ModelFactory.create(
+                config,
+                List.of(new TraceChatModelListener(trace))
+        );
 
-        Path scenarioDir = config.scenariosDir().resolve(profile.scenario().folder());
+        Path scenarioDir = config.scenariosDir().resolve(
+                profile.scenario().folder()
+        );
 
         ScenarioModule module = ScenarioModules.create(
                 profile, scenarioDir, runtime, model, trace, clock
         );
 
-        // Build or reload the persisted RAG knowledge base.
         KnowledgeBase knowledgeBase = KnowledgeBase.openOrBuild(
                 scenarioDir.resolve("docs"),
                 runtime.resolve("embeddings.json")
         );
 
-        ContentRetriever retriever = knowledgeBase.retriever();
+        int maxResults = readIntSetting(
+                "RAG_MAX_RESULTS",
+                KnowledgeBase.MAX_RESULTS
+        );
 
-        trace.log("rag", Map.of("rebuilt", knowledgeBase.wasRebuilt()));
+        double minScore = readDoubleSetting(
+                "RAG_MIN_SCORE",
+                KnowledgeBase.MIN_SCORE
+        );
+
+        ContentRetriever baseRetriever = knowledgeBase.retriever(
+                maxResults,
+                minScore
+        );
+
+        ContentRetriever retriever = new TracingContentRetriever(
+                baseRetriever,
+                trace
+        );
+
+        trace.log("rag", Map.of(
+                "rebuilt", knowledgeBase.wasRebuilt(),
+                "maxResults", maxResults,
+                "minScore", minScore
+        ));
 
         FileChatMemoryStore memory = new FileChatMemoryStore(
                 runtime.resolve("memory")
@@ -108,6 +150,23 @@ public final class AgentRuntime implements AutoCloseable {
         return new AgentRuntime(
                 config, profile, trace, module, assistant, memory, mcp
         );
+    }
+
+    private static int readIntSetting(String name, int defaultValue) {
+        String value = System.getenv(name);
+        return value == null || value.isBlank()
+                ? defaultValue
+                : Integer.parseInt(value);
+    }
+
+    private static double readDoubleSetting(
+            String name,
+            double defaultValue
+    ) {
+        String value = System.getenv(name);
+        return value == null || value.isBlank()
+                ? defaultValue
+                : Double.parseDouble(value);
     }
 
     public AppConfig config() {

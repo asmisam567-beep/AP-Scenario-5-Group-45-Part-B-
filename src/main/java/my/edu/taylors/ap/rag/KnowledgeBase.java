@@ -23,28 +23,11 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.stream.Stream;
 
-/**
- * Retrieval-Augmented Generation over the scenario documentation.
- *
- * Documents are split into overlapping chunks, embedded using the
- * all-MiniLM-L6-v2 model, and stored in an embedding store.
- *
- * The store is persisted to runtime/embeddings.json. A SHA-256
- * fingerprint determines whether the documents have changed.
- */
 public class KnowledgeBase {
 
-    /**
-     * Chunk size and overlap balance useful context with manageable
-     * retrieval segments.
-     */
     public static final int CHUNK_CHARS = 600;
     public static final int OVERLAP_CHARS = 80;
-
-    /** Maximum number of relevant chunks returned for a query. */
     public static final int MAX_RESULTS = 3;
-
-    /** Minimum similarity score required for a retrieved chunk. */
     public static final double MIN_SCORE = 0.55;
 
     private final EmbeddingModel embeddingModel;
@@ -61,14 +44,9 @@ public class KnowledgeBase {
         this.rebuilt = rebuilt;
     }
 
-    /**
-     * Loads the persisted embedding store when the documents are unchanged.
-     * Otherwise, rebuilds and persists the embedding store.
-     */
     public static KnowledgeBase openOrBuild(Path docsDir, Path storeFile) {
 
         EmbeddingModel model = new AllMiniLmL6V2EmbeddingModel();
-
         String fingerprint = fingerprint(docsDir);
 
         Path fingerprintFile = storeFile.resolveSibling(
@@ -132,16 +110,19 @@ public class KnowledgeBase {
         }
     }
 
-    /**
-     * Creates the retriever used by the assistant before responding
-     * to a user message.
-     */
     public ContentRetriever retriever() {
+        return retriever(MAX_RESULTS, MIN_SCORE);
+    }
+
+    public ContentRetriever retriever(
+            int maxResults,
+            double minScore
+    ) {
         return EmbeddingStoreContentRetriever.builder()
                 .embeddingStore(store)
                 .embeddingModel(embeddingModel)
-                .maxResults(MAX_RESULTS)
-                .minScore(MIN_SCORE)
+                .maxResults(maxResults)
+                .minScore(minScore)
                 .build();
     }
 
@@ -149,10 +130,6 @@ public class KnowledgeBase {
         return rebuilt;
     }
 
-    /**
-     * Calculates a SHA-256 fingerprint using every file under docsDir.
-     * Relative file paths and file contents are processed in stable order.
-     */
     static String fingerprint(Path docsDir) {
 
         try (Stream<Path> files = Files.walk(docsDir)) {
