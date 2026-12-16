@@ -10,6 +10,8 @@ import my.edu.taylors.ap.ui.ConversationModel.Role;
 
 import java.net.ConnectException;
 import java.net.http.HttpTimeoutException;
+import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
@@ -39,6 +41,10 @@ public class ChatController {
         runtime.trace().addObserver(
                 line -> Platform.runLater(() -> model.addTrace(line))
         );
+    }
+
+    public List<Path> dataFiles() {
+        return runtime.module().dataFiles();
     }
 
     public void setConfirmer(Predicate<String> confirmer) {
